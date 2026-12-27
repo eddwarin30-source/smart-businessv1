@@ -1,4 +1,5 @@
 import { createInitialSeed, createSeedKnowledgeItems } from './seed.ts';
+import { ensureSchemaAndLoadState, isPostgresEnabled, syncStateToPostgres } from './db.ts';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -106,9 +107,35 @@ export function maskContact(value: string): string {
 
 class WarinyaStore {
   private state: DatabaseState;
+  private initialized = false;
+  private pgQueue: Promise<void> = Promise.resolve();
 
   constructor() {
-    this.state = this.load();
+    this.state = isPostgresEnabled() ? createInitialSeed() : this.load();
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+    if (!isPostgresEnabled()) return;
+
+    const existing = await ensureSchemaAndLoadState();
+    if (existing && Array.isArray(existing.service_requests)) {
+      const existingIds = new Set((existing.knowledge_items ?? []).map((k) => k.id));
+      const ts = nowIso();
+      const missing = createSeedKnowledgeItems(ts, ts).filter((k) => !existingIds.has(k.id));
+      if (missing.length > 0) {
+        existing.knowledge_items = [...(existing.knowledge_items ?? []), ...missing];
+      }
+      this.state = existing;
+      if (missing.length > 0) {
+        await syncStateToPostgres(this.state);
+      }
+    } else {
+      this.state = createInitialSeed();
+      await syncStateToPostgres(this.state);
+    }
+    console.log('WARINYA store connected to PostgreSQL');
   }
 
   private load(): DatabaseState {
@@ -144,6 +171,15 @@ class WarinyaStore {
   }
 
   private persist(): void {
+    if (isPostgresEnabled()) {
+      const snapshot = structuredClone(this.state);
+      this.pgQueue = this.pgQueue
+        .then(() => syncStateToPostgres(snapshot))
+        .catch((err) => {
+          console.error('Failed to sync state to PostgreSQL:', err);
+        });
+      return;
+    }
     this.saveState(this.state);
   }
 

@@ -105,7 +105,11 @@ app.use('/api', (_req, res, next) => {
 
 // ---- Public API Routes ----
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'warinya-mvp' });
+  res.json({
+    ok: true,
+    service: 'warinya-mvp',
+    storage: process.env.DATABASE_URL ? 'postgresql' : 'json',
+  });
 });
 
 app.get('/api/v1/services', (_req, res) => {
@@ -570,6 +574,7 @@ app.use('/api', (_req, res) => {
 });
 
 async function startServer() {
+  await store.init();
   const isProd = process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.mjs');
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
