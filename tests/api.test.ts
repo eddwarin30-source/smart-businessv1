@@ -124,5 +124,61 @@ describe('WARINYA API Integration Tests', () => {
     const ownerAudit = await requestJson('/api/v1/admin/audit', { token: ownerToken });
     assert.equal(ownerAudit.status, 200);
     assert.equal(Array.isArray(ownerAudit.data.items), true);
+
+    // PDPA contact masking for STAFF vs full contact for OWNER
+    const staffReqs = await requestJson('/api/v1/admin/requests', { token: staffToken });
+    assert.equal(staffReqs.status, 200);
+    const staffList = staffReqs.data.items as Array<{ id: string; revision: number; customer: { contact_value: string } }>;
+    assert.ok(staffList.length > 0);
+    assert.ok(staffList.every((r) => r.customer.contact_value.includes('*')));
+
+    // CSV export RBAC
+    const staffExport = await fetch(`${baseUrl}/api/v1/admin/export`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    assert.equal(staffExport.status, 403);
+
+    const ownerExport = await fetch(`${baseUrl}/api/v1/admin/export`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(ownerExport.status, 200);
+    const csvText = await ownerExport.text();
+    assert.ok(csvText.includes('ref_code,submitted_at'));
+
+    // Human review + optimistic locking (409 on stale revision)
+    const target = staffList[0];
+    const reviewPayload = {
+      expected_revision: target.revision,
+      decision: 'APPROVED',
+      reason: 'ตรวจสอบความถูกต้องเรียบร้อย',
+      edited_result_json: {
+        primary_category: 'TAX',
+        secondary_categories: [],
+        summary: 'สรุปผ่านการตรวจ',
+        missing_questions: [],
+        proposed_tasks: ['ติดต่อกลับลูกค้า'],
+        needs_clarification: false,
+      },
+    };
+    const staffReview = await requestJson(`/api/v1/admin/requests/${target.id}/review`, {
+      method: 'POST',
+      token: staffToken,
+      body: reviewPayload,
+    });
+    assert.equal(staffReview.status, 403);
+
+    const ownerReview = await requestJson(`/api/v1/admin/requests/${target.id}/review`, {
+      method: 'POST',
+      token: ownerToken,
+      body: reviewPayload,
+    });
+    assert.equal(ownerReview.status, 200);
+
+    const staleReview = await requestJson(`/api/v1/admin/requests/${target.id}/review`, {
+      method: 'POST',
+      token: ownerToken,
+      body: reviewPayload,
+    });
+    assert.equal(staleReview.status, 409);
   });
 });

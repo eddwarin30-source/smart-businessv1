@@ -22,7 +22,8 @@ import type {
   UserRole,
 } from './shared/types.ts';
 import { PILLARS } from './shared/content.ts';
-import { store } from './server/store.ts';
+import { maskContact, store } from './server/store.ts';
+import { closePool } from './server/db.ts';
 import { getModelId, runReceptionistChat, runTriageAgent } from './server/gemini.ts';
 
 const app = express();
@@ -38,6 +39,11 @@ function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const key = `${keyPrefix}:${ip}`;
     const now = Date.now();
+    if (rateBuckets.size > 500) {
+      for (const [k, b] of rateBuckets.entries()) {
+        if (b.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
     const bucket = rateBuckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
       rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -304,24 +310,35 @@ app.get('/api/v1/admin/dashboard', requireAuth, (_req, res) => {
   });
 });
 
-app.get('/api/v1/admin/requests', requireAuth, (req, res) => {
+app.get('/api/v1/admin/requests', requireAuth, (req: AuthedRequest, res) => {
   const list = store.listEnrichedRequests({
     q: typeof req.query.q === 'string' ? req.query.q : undefined,
     pillar: typeof req.query.pillar === 'string' ? req.query.pillar : undefined,
     ai_state: typeof req.query.ai_state === 'string' ? req.query.ai_state : undefined,
     customer_state: typeof req.query.customer_state === 'string' ? req.query.customer_state : undefined,
   });
-  res.json({ items: list });
+  const isStaff = req.adminUser!.role === 'STAFF';
+  const items = isStaff
+    ? list.map((item) => ({
+        ...item,
+        customer: { ...item.customer, contact_value: maskContact(item.customer.contact_value) },
+      }))
+    : list;
+  res.json({ items });
 });
 
-app.get('/api/v1/admin/requests/:id', requireAuth, (req, res) => {
+app.get('/api/v1/admin/requests/:id', requireAuth, (req: AuthedRequest, res) => {
   const id = String(req.params.id);
   const item = store.getEnrichedRequest(id);
   if (!item) {
     res.status(404).json({ error: 'ไม่พบคำขอที่ระบุ' });
     return;
   }
-  res.json({ item });
+  const safeItem =
+    req.adminUser!.role === 'STAFF'
+      ? { ...item, customer: { ...item.customer, contact_value: maskContact(item.customer.contact_value) } }
+      : item;
+  res.json({ item: safeItem });
 });
 
 app.post('/api/v1/admin/requests/:id/analyze', requireAuth, async (req: AuthedRequest, res) => {
@@ -489,8 +506,49 @@ app.patch('/api/v1/admin/tasks/:id', requireAuth, (req: AuthedRequest, res) => {
   res.json({ task });
 });
 
-app.get('/api/v1/admin/customers', requireAuth, (_req, res) => {
-  res.json({ items: store.listCustomersWithSummary() });
+app.get('/api/v1/admin/customers', requireAuth, (req: AuthedRequest, res) => {
+  const rows = store.listCustomersWithSummary();
+  const items =
+    req.adminUser!.role === 'STAFF'
+      ? rows.map((c) => ({ ...c, contact_value: maskContact(c.contact_value) }))
+      : rows;
+  res.json({ items });
+});
+
+app.get('/api/v1/admin/export', requireAuth, (req: AuthedRequest, res) => {
+  if (req.adminUser!.role === 'STAFF') {
+    res.status(403).json({ error: 'เฉพาะ Admin หรือ Owner เท่านั้นที่ส่งออกข้อมูล CSV ได้' });
+    return;
+  }
+  const items = store.listEnrichedRequests();
+  const csvEscape = (v: unknown): string => {
+    const s = String(v ?? '').replace(/"/g, '""');
+    return `"${s}"`;
+  };
+  const header = ['ref_code', 'submitted_at', 'name', 'contact_type', 'contact_value', 'selected_category', 'ai_state', 'customer_state', 'source', 'original_detail'];
+  const lines = [
+    header.join(','),
+    ...items.map((r) =>
+      [
+        r.ref_code,
+        r.submitted_at,
+        r.customer.name,
+        r.customer.contact_type,
+        r.customer.contact_value,
+        r.selected_category,
+        r.ai_state,
+        r.customer_state,
+        r.source,
+        r.original_detail,
+      ]
+        .map(csvEscape)
+        .join(','),
+    ),
+  ];
+  store.addAudit(req.adminUser!.name, req.adminUser!.role, 'EXPORT', 'requests', 'EXPORT_CSV', `ส่งออกข้อมูลคำขอ ${items.length} รายการ`);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="warinya-requests.csv"');
+  res.send('\uFEFF' + lines.join('\r\n'));
 });
 
 app.get('/api/v1/admin/knowledge', requireAuth, (_req, res) => {
@@ -591,9 +649,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`WARINYA server running at http://localhost:${PORT}`);
   });
+
+  const shutdown = async () => {
+    server.close();
+    await closePool().catch(() => undefined);
+    process.exit(0);
+  };
+  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => void shutdown());
 }
 
 if (!process.env.VERCEL) {

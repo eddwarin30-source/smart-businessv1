@@ -23,6 +23,13 @@ function getPool(): Pool {
   return pool;
 }
 
+export async function closePool(): Promise<void> {
+  if (pool) {
+    await pool.end();
+    pool = null;
+  }
+}
+
 export async function ensureSchemaAndLoadState(): Promise<DatabaseState | null> {
   const db = getPool();
   await db.query(`
@@ -65,6 +72,63 @@ export async function ensureSchemaAndLoadState(): Promise<DatabaseState | null> 
       legal_basis TEXT NOT NULL,
       marketing_opt_in BOOLEAN NOT NULL,
       acknowledged_at TIMESTAMPTZ NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_runs (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL,
+      output_json JSONB,
+      error_code TEXT,
+      started_at TIMESTAMPTZ NOT NULL,
+      ended_at TIMESTAMPTZ
+    );
+
+    CREATE TABLE IF NOT EXISTS human_reviews (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      reviewer_name TEXT NOT NULL,
+      reviewer_role TEXT NOT NULL,
+      decision TEXT NOT NULL,
+      edited_result_json JSONB NOT NULL,
+      reason TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      reviewed_at TIMESTAMPTZ NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS follow_up_tasks (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+      ref_code TEXT NOT NULL,
+      action TEXT NOT NULL,
+      status TEXT NOT NULL,
+      assigned_to TEXT NOT NULL,
+      due_at TIMESTAMPTZ NOT NULL,
+      completed_at TIMESTAMPTZ
+    );
+
+    CREATE TABLE IF NOT EXISTS knowledge_items (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,
+      title TEXT NOT NULL,
+      approved_content TEXT NOT NULL,
+      version TEXT NOT NULL,
+      status TEXT NOT NULL,
+      reviewed_by TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor TEXT NOT NULL,
+      role TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      safe_metadata TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL
     );
   `);
 
@@ -137,6 +201,85 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (id) DO NOTHING`,
         [p.id, p.request_id, p.notice_version, p.purpose, p.legal_basis, p.marketing_opt_in, p.acknowledged_at],
+      );
+    }
+
+    for (const run of state.ai_runs) {
+      await client.query(
+        `INSERT INTO ai_runs (id, request_id, provider, model, status, output_json, error_code, started_at, ended_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           output_json = EXCLUDED.output_json,
+           error_code = EXCLUDED.error_code,
+           ended_at = EXCLUDED.ended_at`,
+        [
+          run.id,
+          run.request_id,
+          run.provider,
+          run.model,
+          run.status,
+          run.output_json ? JSON.stringify(run.output_json) : null,
+          run.error_code,
+          run.started_at,
+          run.ended_at,
+        ],
+      );
+    }
+
+    for (const rev of state.human_reviews) {
+      await client.query(
+        `INSERT INTO human_reviews (id, request_id, reviewer_name, reviewer_role, decision, edited_result_json, reason, revision, reviewed_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          rev.id,
+          rev.request_id,
+          rev.reviewer_name,
+          rev.reviewer_role,
+          rev.decision,
+          JSON.stringify(rev.edited_result_json),
+          rev.reason,
+          rev.revision,
+          rev.reviewed_at,
+        ],
+      );
+    }
+
+    for (const t of state.follow_up_tasks) {
+      await client.query(
+        `INSERT INTO follow_up_tasks (id, request_id, ref_code, action, status, assigned_to, due_at, completed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+           status = EXCLUDED.status,
+           assigned_to = EXCLUDED.assigned_to,
+           completed_at = EXCLUDED.completed_at`,
+        [t.id, t.request_id, t.ref_code, t.action, t.status, t.assigned_to, t.due_at, t.completed_at],
+      );
+    }
+
+    for (const k of state.knowledge_items) {
+      await client.query(
+        `INSERT INTO knowledge_items (id, category, title, approved_content, version, status, reviewed_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+           category = EXCLUDED.category,
+           title = EXCLUDED.title,
+           approved_content = EXCLUDED.approved_content,
+           version = EXCLUDED.version,
+           status = EXCLUDED.status,
+           reviewed_by = EXCLUDED.reviewed_by,
+           updated_at = EXCLUDED.updated_at`,
+        [k.id, k.category, k.title, k.approved_content, k.version, k.status, k.reviewed_by, k.updated_at],
+      );
+    }
+
+    for (const aud of state.audit_logs.slice(0, 100)) {
+      await client.query(
+        `INSERT INTO audit_logs (id, actor, role, entity_type, entity_id, action, safe_metadata, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO NOTHING`,
+        [aud.id, aud.actor, aud.role, aud.entity_type, aud.entity_id, aud.action, aud.safe_metadata, aud.created_at],
       );
     }
 
