@@ -19,6 +19,8 @@ function getPool(): Pool {
     connectionString,
     ssl: isLocal ? false : { rejectUnauthorized: false },
     max: 5,
+    connectionTimeoutMillis: 3000,
+    idleTimeoutMillis: 10000,
   });
   return pool;
 }
@@ -159,7 +161,8 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       [JSON.stringify(state)],
     );
 
-    for (const c of state.customers) {
+    // Sync recent relational rows (state JSONB above already holds the full snapshot)
+    for (const c of state.customers.slice(-25)) {
       await client.query(
         `INSERT INTO customers (id, name, contact_type, contact_value, normalized_contact, created_at)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -172,7 +175,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const r of state.service_requests) {
+    for (const r of state.service_requests.slice(-25)) {
       await client.query(
         `INSERT INTO service_requests (
            id, ref_code, customer_id, selected_category, original_detail, source,
@@ -203,7 +206,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const p of state.privacy_records) {
+    for (const p of state.privacy_records.slice(-25)) {
       await client.query(
         `INSERT INTO privacy_records (id, request_id, notice_version, purpose, legal_basis, marketing_opt_in, acknowledged_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -212,7 +215,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const run of state.ai_runs) {
+    for (const run of state.ai_runs.slice(-25)) {
       await client.query(
         `INSERT INTO ai_runs (id, request_id, provider, model, status, output_json, error_code, started_at, ended_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
@@ -235,7 +238,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const rev of state.human_reviews) {
+    for (const rev of state.human_reviews.slice(-25)) {
       await client.query(
         `INSERT INTO human_reviews (id, request_id, reviewer_name, reviewer_role, decision, edited_result_json, reason, revision, reviewed_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
@@ -254,7 +257,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const t of state.follow_up_tasks) {
+    for (const t of state.follow_up_tasks.slice(-25)) {
       await client.query(
         `INSERT INTO follow_up_tasks (id, request_id, ref_code, action, status, assigned_to, due_at, completed_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -282,7 +285,7 @@ export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
       );
     }
 
-    for (const aud of state.audit_logs.slice(0, 100)) {
+    for (const aud of state.audit_logs.slice(0, 25)) {
       await client.query(
         `INSERT INTO audit_logs (id, actor, role, entity_type, entity_id, action, safe_metadata, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

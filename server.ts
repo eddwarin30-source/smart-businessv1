@@ -210,15 +210,20 @@ app.post('/api/v1/requests', rateLimit('requests', 20, 60_000), async (req, res)
       idempotency_key: idempotencyKey,
     });
 
-    // Save first, then run AI triage (or Mock AI when no API key) asynchronously so user request is never lost
+    // Save first, then run AI triage (await on serverless or Mock AI so result is persisted before freeze)
     if (!duplicate) {
       const run = store.startAIRun(request.id, getModelId());
-      void runTriageAgent(request.original_detail, request.selected_category)
+      const triagePromise = runTriageAgent(request.original_detail, request.selected_category)
         .then((output) => store.finishAIRunSuccess(run.id, output, 'SYSTEM_AUTO'))
         .catch((err) => {
           const info = extractGeminiError(err);
           store.finishAIRunFailure(run.id, info.code, info.message, 'SYSTEM_AUTO');
         });
+      if (process.env.VERCEL || !process.env.GEMINI_API_KEY) {
+        await Promise.race([triagePromise, new Promise((r) => setTimeout(r, 4000))]);
+      } else {
+        void triagePromise;
+      }
     }
 
     res.status(duplicate ? 200 : 201).json({
