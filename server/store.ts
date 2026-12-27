@@ -1,5 +1,5 @@
 import { createInitialSeed, createSeedKnowledgeItems } from './seed.ts';
-import { ensureSchemaAndLoadState, isPostgresEnabled, syncStateToPostgres } from './db.ts';
+import { ensureSchemaAndLoadState, isPostgresEnabled, loadStateFromPostgres, syncStateToPostgres } from './db.ts';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -136,6 +136,20 @@ class WarinyaStore {
       await syncStateToPostgres(this.state);
     }
     console.log('WARINYA store connected to PostgreSQL');
+  }
+
+  async refreshFromPostgres(): Promise<void> {
+    if (!isPostgresEnabled()) return;
+    await this.pgQueue;
+    const existing = await loadStateFromPostgres();
+    if (existing && Array.isArray(existing.service_requests)) {
+      this.state = existing;
+    }
+  }
+
+  async flush(): Promise<void> {
+    if (!isPostgresEnabled()) return;
+    await this.pgQueue;
   }
 
   private load(): DatabaseState {

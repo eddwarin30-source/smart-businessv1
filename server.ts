@@ -631,6 +631,14 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'ไม่พบ API endpoint ที่ร้องขอ' });
 });
 
+// Global error handler
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('Unhandled server error:', err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'เกิดข้อผิดพลาดภายในระบบ กรุณาลองใหม่อีกครั้ง' });
+  }
+});
+
 async function startServer() {
   await store.init();
   const isProd = process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.mjs');

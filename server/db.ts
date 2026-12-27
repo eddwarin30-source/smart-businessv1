@@ -138,6 +138,14 @@ export async function ensureSchemaAndLoadState(): Promise<DatabaseState | null> 
   return res.rows[0]?.state ?? null;
 }
 
+export async function loadStateFromPostgres(): Promise<DatabaseState | null> {
+  const db = getPool();
+  const res = await db.query<{ state: DatabaseState }>(
+    `SELECT state FROM warinya_state WHERE id = 'primary' LIMIT 1`,
+  );
+  return res.rows[0]?.state ?? null;
+}
+
 export async function syncStateToPostgres(state: DatabaseState): Promise<void> {
   const db = getPool();
   const client = await db.connect();
