@@ -57,9 +57,11 @@ interface DatabaseState {
   knowledge_items: KnowledgeItemRecord[];
 }
 
-const DATA_DIR = process.env.VERCEL
-  ? path.resolve('/tmp', '.data')
-  : path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : process.env.VERCEL
+    ? path.resolve('/tmp', '.data')
+    : path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.join(DATA_DIR, 'warinya-mvp.json');
 
 function nowIso(): string {
