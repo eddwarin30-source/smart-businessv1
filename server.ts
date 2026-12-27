@@ -5,7 +5,6 @@ dotenv.config();
 import express from 'express';
 import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import {
   BENCHMARK_CASES_V2,
   CLASSIFIED_ALLOWLIST,
@@ -571,7 +570,9 @@ app.use('/api', (_req, res) => {
 });
 
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
+  const isProd = process.env.NODE_ENV === 'production' || import.meta.url.endsWith('server.mjs');
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

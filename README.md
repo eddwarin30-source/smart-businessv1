@@ -1,20 +1,38 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# WARINYA — Smart Business & Customer Management
 
-# Run and deploy your AI Studio app
+แพลตฟอร์มดิจิทัล 5 เสาหลักธุรกิจ (Accounting, Tax Advisory, Legal Services, Academy, Digital & Website Solutions) พร้อม AI Receptionist และระบบคัดกรองคำขอแบบ Human-in-the-Loop (วารินทร์ญา By อ.อิ๊ด)
 
-This contains everything you need to run your app locally.
+## Prerequisites
 
-View your app in AI Studio: https://ai.studio/apps/f10dd973-b563-4c5f-a6c6-729d7513bd2d
+- Node.js 22+
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
-
 1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+   ```bash
+   npm install
+   ```
+   *(On Windows PowerShell if script execution is restricted, use `npm.cmd install`)*
+
+2. Create `.env` from `.env.example`:
+   ```bash
+   cp .env.example .env
+   ```
+   - Leave `GEMINI_API_KEY=` blank to run in **Mock AI Mode** for offline/UI testing.
+   - Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL=gemini-2.5-flash`) to use the live Gemini API.
+   - Set `ADMIN_PASSCODE` for `/admin` (or leave blank to configure on first run in `/admin`).
+
+3. Start development server:
+   ```bash
+   npm run dev
+   ```
+   Open `http://localhost:3000` (and `http://localhost:3000/admin` for Admin Console).
+
+## Verification & Production Build
+
+```bash
+npm run lint    # TypeScript check
+npm test        # Unit tests (PDPA redaction, auth hashing, Mock AI)
+npm run build   # Build client (dist/) and server bundle (dist/server.mjs)
+npm start       # Run production server (node dist/server.mjs)
+```
