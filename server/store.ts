@@ -108,10 +108,21 @@ export function maskContact(value: string): string {
 class WarinyaStore {
   private state: DatabaseState;
   private initialized = false;
+  private pgUnavailableReason: string | null = null;
   private pgQueue: Promise<void> = Promise.resolve();
 
   constructor() {
     this.state = isPostgresEnabled() ? createInitialSeed() : this.load();
+  }
+
+  getStorageStatus(): { mode: 'postgresql' | 'json' | 'json-fallback'; db_error?: string } {
+    if (isPostgresEnabled() && !this.pgUnavailableReason) {
+      return { mode: 'postgresql' };
+    }
+    if (this.pgUnavailableReason) {
+      return { mode: 'json-fallback', db_error: this.pgUnavailableReason };
+    }
+    return { mode: 'json' };
   }
 
   async init(): Promise<void> {
@@ -119,36 +130,48 @@ class WarinyaStore {
     this.initialized = true;
     if (!isPostgresEnabled()) return;
 
-    const existing = await ensureSchemaAndLoadState();
-    if (existing && Array.isArray(existing.service_requests)) {
-      const existingIds = new Set((existing.knowledge_items ?? []).map((k) => k.id));
-      const ts = nowIso();
-      const missing = createSeedKnowledgeItems(ts, ts).filter((k) => !existingIds.has(k.id));
-      if (missing.length > 0) {
-        existing.knowledge_items = [...(existing.knowledge_items ?? []), ...missing];
-      }
-      this.state = existing;
-      if (missing.length > 0) {
+    try {
+      const existing = await ensureSchemaAndLoadState();
+      if (existing && Array.isArray(existing.service_requests)) {
+        const existingIds = new Set((existing.knowledge_items ?? []).map((k) => k.id));
+        const ts = nowIso();
+        const missing = createSeedKnowledgeItems(ts, ts).filter((k) => !existingIds.has(k.id));
+        if (missing.length > 0) {
+          existing.knowledge_items = [...(existing.knowledge_items ?? []), ...missing];
+        }
+        this.state = existing;
+        if (missing.length > 0) {
+          await syncStateToPostgres(this.state);
+        }
+      } else {
+        this.state = createInitialSeed();
         await syncStateToPostgres(this.state);
       }
-    } else {
-      this.state = createInitialSeed();
-      await syncStateToPostgres(this.state);
+      this.pgUnavailableReason = null;
+      console.log('WARINYA store connected to PostgreSQL');
+    } catch (err) {
+      this.pgUnavailableReason = err instanceof Error ? err.message : 'PostgreSQL connection failed';
+      console.warn('PostgreSQL unavailable, falling back to JSON store:', this.pgUnavailableReason);
+      this.state = this.load();
     }
-    console.log('WARINYA store connected to PostgreSQL');
   }
 
   async refreshFromPostgres(): Promise<void> {
-    if (!isPostgresEnabled()) return;
-    await this.pgQueue;
-    const existing = await loadStateFromPostgres();
-    if (existing && Array.isArray(existing.service_requests)) {
-      this.state = existing;
+    if (!isPostgresEnabled() || this.pgUnavailableReason) return;
+    try {
+      await this.pgQueue;
+      const existing = await loadStateFromPostgres();
+      if (existing && Array.isArray(existing.service_requests)) {
+        this.state = existing;
+      }
+    } catch (err) {
+      this.pgUnavailableReason = err instanceof Error ? err.message : 'PostgreSQL refresh failed';
+      console.warn('PostgreSQL refresh failed, using fallback store:', this.pgUnavailableReason);
     }
   }
 
   async flush(): Promise<void> {
-    if (!isPostgresEnabled()) return;
+    if (!isPostgresEnabled() || this.pgUnavailableReason) return;
     await this.pgQueue;
   }
 
@@ -185,7 +208,7 @@ class WarinyaStore {
   }
 
   private persist(): void {
-    if (isPostgresEnabled()) {
+    if (isPostgresEnabled() && !this.pgUnavailableReason) {
       const snapshot = structuredClone(this.state);
       this.pgQueue = this.pgQueue
         .then(() => syncStateToPostgres(snapshot))

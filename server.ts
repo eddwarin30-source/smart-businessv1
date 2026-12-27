@@ -111,10 +111,12 @@ app.use('/api', (_req, res, next) => {
 
 // ---- Public API Routes ----
 app.get('/health', (_req, res) => {
+  const storage = store.getStorageStatus();
   res.json({
     ok: true,
     service: 'warinya-mvp',
-    storage: process.env.DATABASE_URL ? 'postgresql' : 'json',
+    storage: storage.mode,
+    ...(storage.db_error ? { db_error: storage.db_error } : {}),
   });
 });
 
